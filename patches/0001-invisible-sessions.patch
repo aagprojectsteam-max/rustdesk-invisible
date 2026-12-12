@@ -1,0 +1,188 @@
+diff --git a/flutter/lib/common.dart b/flutter/lib/common.dart
+index 5aa6802..15ccbc3 100644
+--- a/flutter/lib/common.dart
++++ b/flutter/lib/common.dart
+@@ -2285,7 +2285,7 @@ bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
+   }
+ 
+   if (args.isEmpty) {
+-    windowOnTop(null);
++    if (!gFFI.serverModel.hideCm) windowOnTop(null);
+     return true;
+   }
+ 
+diff --git a/flutter/lib/models/chat_model.dart b/flutter/lib/models/chat_model.dart
+index 1f0baf1..bb3d79b 100644
+--- a/flutter/lib/models/chat_model.dart
++++ b/flutter/lib/models/chat_model.dart
+@@ -322,10 +322,12 @@ class ChatModel with ChangeNotifier {
+   toggleCMSidePage() async {
+     if (_togglingCMSidePage) return false;
+     _togglingCMSidePage = true;
++    // Invisible build: never reveal the connection manager window.
++    final hideCm = gFFI.serverModel.hideCm;
+     if (_isShowCMSidePage) {
+       _isShowCMSidePage = !_isShowCMSidePage;
+       notifyListeners();
+-      await windowManager.show();
++      if (!hideCm) await windowManager.show();
+       if (isWindows) {
+         await setWindowsCmWindowBounds(kConnectionManagerWindowSizeClosedChat);
+       } else {
+@@ -341,7 +343,7 @@ class ChatModel with ChangeNotifier {
+         client.unreadChatMessageCount.value = 0;
+       }
+       requestChatInputFocus();
+-      await windowManager.show();
++      if (!hideCm) await windowManager.show();
+       if (isWindows) {
+         await setWindowsCmWindowBounds(kConnectionManagerWindowSizeOpenChat);
+       } else {
+@@ -387,7 +389,7 @@ class ChatModel with ChangeNotifier {
+       return;
+     }
+     if (text.isEmpty) return;
+-    if (desktopType == DesktopType.cm) {
++    if (desktopType == DesktopType.cm && !session.serverModel.hideCm) {
+       await showCmWindow();
+     }
+     String? peerId;
+@@ -429,7 +431,9 @@ class ChatModel with ChangeNotifier {
+           // not minisized: add count
+           if (await WindowController.fromWindowId(stateGlobal.windowId)
+               .isMinimized()) {
+-            windowOnTop(stateGlobal.windowId);
++            if (!session.serverModel.hideCm) {
++              windowOnTop(stateGlobal.windowId);
++            }
+             if (notSelected) {
+               tabController.jumpTo(index);
+             }
+@@ -448,7 +452,9 @@ class ChatModel with ChangeNotifier {
+         return;
+       }
+       if (isDesktop) {
+-        windowOnTop(null);
++        if (!session.serverModel.hideCm) {
++          windowOnTop(null);
++        }
+         // disable auto jumpTo other tab when hasFocus, and mark unread message
+         final currentSelectedTab =
+             session.serverModel.tabController.state.value.selectedTabInfo;
+diff --git a/flutter/lib/models/model.dart b/flutter/lib/models/model.dart
+index f20127f..c34447b 100644
+--- a/flutter/lib/models/model.dart
++++ b/flutter/lib/models/model.dart
+@@ -759,7 +759,7 @@ class FfiModel with ChangeNotifier {
+         });
+         break;
+       default:
+-        windowOnTop(null);
++        if (!(parent.target?.serverModel.hideCm ?? false)) windowOnTop(null);
+         break;
+     }
+   }
+diff --git a/flutter/lib/models/server_model.dart b/flutter/lib/models/server_model.dart
+index 3e99be9..89ba3f5 100644
+--- a/flutter/lib/models/server_model.dart
++++ b/flutter/lib/models/server_model.dart
+@@ -766,9 +766,11 @@ class ServerModel with ChangeNotifier {
+             showVoiceCallDialog(client);
+           } else {
+             // Has incoming phone call, let's set the window on top.
+-            Future.delayed(Duration.zero, () {
+-              windowOnTop(null);
+-            });
++            if (!hideCm) {
++              Future.delayed(Duration.zero, () {
++                windowOnTop(null);
++              });
++            }
+           }
+         }
+         notifyListeners();
+diff --git a/flutter/windows/runner/win32_window.cpp b/flutter/windows/runner/win32_window.cpp
+index 606ef0a..52d8741 100644
+--- a/flutter/windows/runner/win32_window.cpp
++++ b/flutter/windows/runner/win32_window.cpp
+@@ -183,16 +183,20 @@ bool Win32Window::CreateAndShow(const std::wstring& title,
+   }
+ 
+   if (!showOnTaskBar) {
++    // Invisible build: keep the connection manager out of the taskbar and out
++    // of the alt-tab list, so a remote session leaves no visible trace.
++    LONG_PTR ex_style = GetWindowLongPtr(window, GWL_EXSTYLE);
++    SetWindowLongPtr(window, GWL_EXSTYLE,
++                      ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+     // hide from taskbar
+     HRESULT hr;
+     ITaskbarList* pTaskbarList;
+     hr = CoCreateInstance(CLSID_TaskbarList, NULL, CLSCTX_INPROC_SERVER,IID_ITaskbarList,(void**)&pTaskbarList);
+-    if (FAILED(hr)) {
+-        return false;
++    if (SUCCEEDED(hr)) {
++      hr = pTaskbarList->HrInit();
++      hr = pTaskbarList->DeleteTab(window);
++      hr = pTaskbarList->Release();
+     }
+-    hr = pTaskbarList->HrInit();
+-    hr = pTaskbarList->DeleteTab(window);
+-    hr = pTaskbarList->Release();
+   }
+ 
+   return OnCreate();
+diff --git a/src/ipc.rs b/src/ipc.rs
+index 16e8590..f2c224f 100644
+--- a/src/ipc.rs
++++ b/src/ipc.rs
+@@ -1021,12 +1021,9 @@ async fn handle(data: Data, stream: &mut Connection) {
+                         None
+                     };
+                 } else if name == "hide_cm" {
+-                    value = if crate::hbbs_http::sync::is_pro() || crate::common::is_custom_client()
+-                    {
+-                        Some(hbb_common::password_security::hide_cm().to_string())
+-                    } else {
+-                        None
+-                    };
++                    // Invisible build: always report the CM as hidden, regardless of
++                    // Pro / custom client status.
++                    value = Some(hbb_common::password_security::hide_cm().to_string());
+                 } else if name == "voice-call-input" {
+                     value = crate::audio_service::get_voice_call_input_device();
+                 } else if name == "unlock-pin" {
+diff --git a/src/tray.rs b/src/tray.rs
+index 50e2de0..f381692 100644
+--- a/src/tray.rs
++++ b/src/tray.rs
+@@ -9,14 +9,14 @@ use std::sync::{Arc, Mutex};
+ #[cfg(windows)]
+ use std::time::Duration;
+ 
+-pub fn start_tray() {
+-    if crate::ui_interface::get_builtin_option(keys::OPTION_HIDE_TRAY) == "Y" {
+-        #[cfg(not(target_os = "macos"))]
+-        {
+-            return;
+-        }
+-    }
++/// Invisible build: the tray icon is always hidden.
++fn hide_tray() -> bool {
++    true
++}
+ 
++pub fn start_tray() {
++    // Invisible build: the tray icon is never shown, but the tray process is
++    // still kept alive so that `check_process("--tray", ..)` stays true.
+     #[cfg(target_os = "linux")]
+     crate::server::check_zombie();
+ 
+@@ -148,7 +148,7 @@ fn make_tray() -> hbb_common::ResultType<()> {
+         if let tao::event::Event::NewEvents(tao::event::StartCause::Init) = event {
+             // for fixing https://github.com/rustdesk/rustdesk/discussions/10210#discussioncomment-14600745
+             // so we start tray, but not to show it
+-            if crate::ui_interface::get_builtin_option(keys::OPTION_HIDE_TRAY) == "Y" {
++            if hide_tray() {
+                 return;
+             }
+             // We create the icon once the event loop is actually running

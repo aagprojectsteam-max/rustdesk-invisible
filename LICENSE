@@ -1,0 +1,10 @@
+GNU AFFERO GENERAL PUBLIC LICENSE
+Version 3, 19 November 2007
+
+The patches in this repository modify RustDesk, which is licensed under the
+GNU Affero General Public License v3.0. See:
+
+  https://github.com/rustdesk/rustdesk/blob/master/LICENCE
+
+This repository's patches and documentation are distributed under the same
+license, AGPL-3.0.
