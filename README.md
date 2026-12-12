@@ -35,10 +35,59 @@
 5. פתח את RustDesk מהתפריט התחלה (אין אייקון במגש — זה מכוון) ורשום את ה-**ID**.
 6. לך ל-**Settings → Security** והגדר **Permanent password**.
 
+### איך מוצאים את ה-ID
+
+**הדרך הבטוחה — מתוך הממשק:** פתח את RustDesk מהתפריט התחלה. ה-ID מוצג בראש החלון, עם כפתור העתקה לידו.
+
+**משורת פקודה (PowerShell):**
+
+```powershell
+& "C:\Program Files\RustDesk\RustDesk.exe" --get-id
+```
+
+הפקודה מדפיסה את ה-ID ויוצאת. **אינה דורשת הרשאות מנהל** (בניגוד ל-`--password` / `--set-id` / `--option`, שדורשות התקנה + הרשאה).
+
+> **הסתייגות:** `RustDesk.exe` הוא אפליקציית `WIN32` (GUI subsystem), ולכן PowerShell לא ממתין לו ולא אוסף את ה-output שלו לצינור. אם לא הודפס כלום, השתמש בקליטה מפורשת:
+>
+> ```powershell
+> Start-Process -FilePath "C:\Program Files\RustDesk\RustDesk.exe" `
+>   -ArgumentList "--get-id" -Wait -NoNewWindow `
+>   -RedirectStandardOutput "$env:TEMP\rdid.txt"
+> Get-Content "$env:TEMP\rdid.txt"
+> ```
+
+**גיבוי — קובץ הלוג:** ה-ID **אינו** שמור כטקסט בקובץ `RustDesk.toml` (הוא מוצפן ב-`enc_id`). אם הפקודה לא עבדה, אפשר לשלוף אותו מהלוג:
+
+```powershell
+Select-String -Path "$env:AppData\RustDesk\log\*\*.log" `
+  -Pattern "Generated new keypair for id:|id updated from"
+```
+
 ### שימוש
 
 מהמחשב המתחבר: הזן את ה-ID ואת הסיסמה הקבועה. זה הכל.
 במחשב הנשלט לא יופיע שום חלון, שום אייקון ושום חיווי.
+
+### החלפת התקנה קיימת של RustDesk
+
+אין חובה להסיר ידנית. ל-MSI יש **אותו `UpgradeCode`** כמו ל-RustDesk הרשמי (`uuid5(NAMESPACE_OID, "RustDesk.exe")`), ו-`MajorUpgrade` עם `AllowSameVersionUpgrades="yes"` — כלומר התקנת ה-MSI שלנו **מעל** התקנה קיימת מבצעת שדרוג במקום (in-place major upgrade): השירות נעצר ונמחק ונוצר מחדש אוטומטית.
+
+אם מעדיפים ניקוי מלא:
+
+```powershell
+# הסרה (פותח את msiexec /x ברקע)
+& "C:\Program Files\RustDesk\RustDesk.exe" --uninstall
+```
+
+לאחר מכן, אם נשארו שאריות:
+
+```powershell
+sc.exe query RustDesk      # אם השירות עוד קיים:
+sc.exe delete RustDesk
+Remove-Item "C:\Program Files\RustDesk" -Recurse -Force
+```
+
+> **שים לב:** ה-MSI **לא** מוחק את `%AppData%\RustDesk`. כל עוד התיקייה קיימת, ה-ID וזוג המפתחות נשמרים גם אחרי הסרה והתקנה מחדש. מחיקת התיקייה (`Remove-Item "$env:AppData\RustDesk" -Recurse -Force`) **מייצרת ID חדש** בפעם הבאה.
 
 ### הסתייגויות
 
