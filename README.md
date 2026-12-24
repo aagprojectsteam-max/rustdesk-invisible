@@ -70,14 +70,23 @@ Select-String -Path "$env:AppData\RustDesk\log\*\*.log" `
 
 ### החלפת התקנה קיימת של RustDesk
 
-אין חובה להסיר ידנית. ל-MSI יש **אותו `UpgradeCode`** כמו ל-RustDesk הרשמי (`uuid5(NAMESPACE_OID, "RustDesk.exe")`), ו-`MajorUpgrade` עם `AllowSameVersionUpgrades="yes"` — כלומר התקנת ה-MSI שלנו **מעל** התקנה קיימת מבצעת שדרוג במקום (in-place major upgrade): השירות נעצר ונמחק ונוצר מחדש אוטומטית.
+**האם חובה להסיר קודם? תלוי איך הותקנה הגרסה הקיימת.** ההודעה `The application is installed by self-installation method, please uninstall it first` (קוד 2866 / 1603 ביומן Event Log) מופיעה כשה-MSI רץ מעל התקנה שהותקנה ע"י קובץ ה-`.exe` (ה-EXE-installer, שמסמן `WindowsInstaller = 0`).
 
-אם מעדיפים ניקוי מלא:
+| הגרסה הקיימת הותקנה ע"י | מה קורה |
+|---|---|
+| קובץ `.msi` | שדרוג במקום עובד אוטומטית — אין צורך בהסרה |
+| קובץ `.exe` ("self-installation") | ה-MSI **נעצר** עם הודעת השגיאה — יש להסיר קודם עם `--uninstall` |
+
+ל-MSI יש **אותו `UpgradeCode`** כמו ל-RustDesk הרשמי (`uuid5(NAMESPACE_OID, "RustDesk.exe")`), ו-`MajorUpgrade` עם `AllowSameVersionUpgrades="yes"` — כלומר התקנת ה-MSI שלנו **מעל** התקנה MSI קיימת מבצעת שדרוג במקום (in-place major upgrade): השירות נעצר ונמחק ונוצר מחדש אוטומטית.
+
+ההסרה (הכרחית אם הקודמת הותקנה ע"י `.exe`):
 
 ```powershell
-# הסרה (פותח את msiexec /x ברקע)
+# שים לב: ב-cmd.exe לא להקליד את ה-& (זו תחביר PowerShell)
 & "C:\Program Files\RustDesk\RustDesk.exe" --uninstall
 ```
+
+> אחרי ההסרה נמחקים `C:\Program Files\RustDesk`, השירות ורישום ה-ARP, אבל `%AppData%\RustDesk` נשאר — ה-ID וזוג המפתחות נשמרים.
 
 לאחר מכן, אם נשארו שאריות:
 
@@ -88,6 +97,8 @@ Remove-Item "C:\Program Files\RustDesk" -Recurse -Force
 ```
 
 > **שים לב:** ה-MSI **לא** מוחק את `%AppData%\RustDesk`. כל עוד התיקייה קיימת, ה-ID וזוג המפתחות נשמרים גם אחרי הסרה והתקנה מחדש. מחיקת התיקייה (`Remove-Item "$env:AppData\RustDesk" -Recurse -Force`) **מייצרת ID חדש** בפעם הבאה.
+
+**נבדק בפועל (Windows 10 19045, x64):** גרסה 1.4.9 שהותקנה ע"י `.exe` → `--uninstall` → התקנת ה-MSI בשקט (`msiexec /i ... /qn`) → המוצר נרשם כ-`RustDesk 1.5.5`, השירות עלה אוטומטית, וה-ID נשמר זהה. הגדרות שרת מותאם (`custom-rendezvous-server`, `relay-server`, `key`) והסיסמה הקבועה נשמרו גם הן.
 
 ### הסתייגויות
 
